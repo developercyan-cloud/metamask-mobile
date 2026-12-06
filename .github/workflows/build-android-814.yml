@@ -1,0 +1,98 @@
+
+name: Build MetaMask Android 8.14.0
+
+'on':
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout MetaMask 8.14.0
+        uses: actions/checkout@v4
+        with:
+          repository: MetaMask/metamask-mobile
+          ref: v8.14.0
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+
+      - name: Setup Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@4.14.1 --activate
+          yarn --version
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Prepare project
+        env:
+          CI: "true"
+          METAMASK_BUILD_TYPE: main
+        run: yarn setup:github-ci
+
+      - name: Configure Firebase placeholder
+        run: |
+          mkdir -p android/app
+          cat > android/app/google-services.json <<'EOF'
+          {
+            "project_info": {
+              "project_number": "123456789012",
+              "project_id": "metamask-test-build",
+              "storage_bucket": "metamask-test-build.appspot.com"
+            },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:123456789012:android:1234567890abcdef",
+                "android_client_info": {
+                  "package_name": "io.metamask"
+                }
+              },
+              "api_key": [{
+                "current_key": "AIzaSyDUMMY_TEST_BUILD_KEY"
+              }],
+              "services": {}
+            }],
+            "configuration_version": "1"
+          }
+          EOF
+
+      - name: Build Android debug APK
+        working-directory: android
+        env:
+          METAMASK_ENVIRONMENT: dev
+          METAMASK_BUILD_TYPE: main
+        run: |
+          chmod +x gradlew
+          ./gradlew app:assembleProdDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaMask-8.14.0-Android-test
+          path: android/app/build/outputs/apk/prod/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
