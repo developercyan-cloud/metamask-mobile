@@ -1,5 +1,4 @@
-
-name: Build MetaMask Android 8.14.0
+name: Build standalone MetaMask Android 8.14.0
 
 'on':
   workflow_dispatch:
@@ -9,12 +8,12 @@ permissions:
 
 jobs:
   android:
-    name: Compile MetaMask 8.14.0 APK
+    name: Build standalone APK (main-dev)
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
     steps:
-      - name: Checkout MetaMask 8.14.0
+      - name: Checkout official MetaMask v8.14.0 source
         uses: actions/checkout@v4
         with:
           repository: MetaMask/metamask-mobile
@@ -27,10 +26,11 @@ jobs:
         with:
           node-version: 24.16.0
 
-      - name: Setup Yarn
+      - name: Activate the repository Yarn version
         run: |
           corepack enable
           corepack prepare yarn@4.14.1 --activate
+          node --version
           yarn --version
 
       - name: Setup Java 17
@@ -44,86 +44,76 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Install Android SDK components
+      - name: Install Android SDK components required by v8.14.0
         run: |
-          sdkmanager --licenses
+          yes | sdkmanager --licenses
           sdkmanager \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;27.1.12297006"
 
+      - name: Check Firebase configuration is provided
+        env:
+          GOOGLE_SERVICES_B64_ANDROID: ${{ secrets.GOOGLE_SERVICES_B64_ANDROID }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_B64_ANDROID" ]; then
+            echo "::error::Missing repository secret GOOGLE_SERVICES_B64_ANDROID. Add a real Firebase google-services.json for Android package io.metamask, base64-encoded."
+            exit 1
+          fi
+          echo "Firebase Android configuration secret is present."
+
       - name: Install project dependencies
         run: yarn install --immutable
 
-      - name: Prepare MetaMask project
+      - name: Run MetaMask CI project setup
         env:
           CI: "true"
           METAMASK_BUILD_TYPE: main
         run: yarn setup:github-ci
 
-      - name: Prepare Android native assets
+      - name: Create isolated development signing keystore
         run: |
-          mkdir -p android/app/src/main/assets/fonts
-          cp app/core/InpageBridgeWeb3.js android/app/src/main/assets/
-          cp app/fonts/Metamask.ttf android/app/src/main/assets/fonts/Metamask.ttf
+          mkdir -p android/keystores
+          rm -f android/keystores/debug.keystore
+          keytool -genkeypair -v \
+            -keystore android/keystores/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Configure Firebase build file
-        run: |
-          mkdir -p android/app
-          cat > android/app/google-services.json <<'EOF'
-          {
-            "project_info": {
-              "project_number": "123456789012",
-              "project_id": "metamask-test-build",
-              "storage_bucket": "metamask-test-build.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:123456789012:android:1234567890abcdef",
-                  "android_client_info": {
-                    "package_name": "io.metamask"
-                  }
-                },
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyDUMMY_TEST_BUILD_KEY"
-                  }
-                ],
-                "services": {}
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
-
-      - name: Compile Android APK
-        working-directory: android
+      - name: Build standalone APK using MetaMask v8.14.0 build script
         env:
           CI: "true"
-          METAMASK_BUILD_TYPE: main
-          METAMASK_ENVIRONMENT: dev
-          CONFIGURATION: Debug
-          MM_BRAZE_SDK_ENDPOINT: sdk.iad-07.braze.com
-          SENTRY_DISABLE_AUTO_UPLOAD: "true"
+          GOOGLE_SERVICES_B64_ANDROID: ${{ secrets.GOOGLE_SERVICES_B64_ANDROID }}
+          ANDROID_SIGNING_KEYSTORE_PASSWORD: android
+          BITRISEIO_ANDROID_MAIN_KEYSTORE_ALIAS: androiddebugkey
+          BITRISEIO_ANDROID_MAIN_KEYSTORE_PRIVATE_KEY_PASSWORD: android
           GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
+          SENTRY_DISABLE_AUTO_UPLOAD: "true"
         run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleProdDebug \
-            --no-daemon \
-            --stacktrace \
-            --max-workers=2
+          yarn build:android:main:dev
 
-      - name: Verify APK
+      - name: Verify standalone APK and embedded JavaScript bundle
         run: |
-          ls -lh android/app/build/outputs/apk/prod/debug/
-          test -f android/app/build/outputs/apk/prod/debug/app-prod-debug.apk
+          APK="android/app/build/outputs/apk/prod/release/app-prod-release.apk"
+          test -s "$APK"
+          echo "APK size:"
+          ls -lh "$APK"
+          echo "APK package metadata:"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | head -n 8
+          echo "Checking bundled React Native JavaScript..."
+          unzip -Z1 "$APK" | grep -E '^assets/index.android.bundle$'
+          echo "Standalone APK verification passed."
 
-      - name: Upload APK artifact
+      - name: Upload standalone APK
         uses: actions/upload-artifact@v4
         with:
-          name: MetaMask-8.14.0-Android-APK
-          path: android/app/build/outputs/apk/prod/debug/app-prod-debug.apk
+          name: MetaMask-8.14.0-standalone-Android
+          path: android/app/build/outputs/apk/prod/release/app-prod-release.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
