@@ -89,10 +89,27 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Increase Gradle daemon memory for Android Lint
+      - name: Configure Android build for the target device and CI memory
         run: |
+          # The target Samsung device is ARM64. Avoid compiling unused x86 and 32-bit native variants.
+          sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties
+          # Keep native compilation bounded on the GitHub-hosted runner.
           sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g -XX:+HeapDumpOnOutOfMemoryError/' android/gradle.properties
-          grep '^org.gradle.jvmargs=' android/gradle.properties
+          if grep -q '^org.gradle.workers.max=' android/gradle.properties; then
+            sed -i 's/^org.gradle.workers.max=.*/org.gradle.workers.max=2/' android/gradle.properties
+          else
+            echo 'org.gradle.workers.max=2' >> android/gradle.properties
+          fi
+          if grep -q '^org.gradle.parallel=' android/gradle.properties; then
+            sed -i 's/^org.gradle.parallel=.*/org.gradle.parallel=false/' android/gradle.properties
+          else
+            echo 'org.gradle.parallel=false' >> android/gradle.properties
+          fi
+          grep -E '^(reactNativeArchitectures|org.gradle.jvmargs|org.gradle.workers.max|org.gradle.parallel)=' android/gradle.properties
+          echo 'Runner resources:'
+          nproc
+          free -h
+          df -h "$GITHUB_WORKSPACE"
 
       - name: Build standalone APK using MetaMask v8.14.0 build script
         env:
