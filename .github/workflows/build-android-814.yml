@@ -86,6 +86,11 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      - name: Increase Gradle daemon memory for Android Lint
+        run: |
+          sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError/' android/gradle.properties
+          grep '^org.gradle.jvmargs=' android/gradle.properties
+
       - name: Build standalone APK using MetaMask v8.14.0 build script
         env:
           CI: "true"
@@ -93,7 +98,7 @@ jobs:
           ANDROID_SIGNING_KEYSTORE_PASSWORD: android
           BITRISEIO_ANDROID_MAIN_KEYSTORE_ALIAS: androiddebugkey
           BITRISEIO_ANDROID_MAIN_KEYSTORE_PRIVATE_KEY_PASSWORD: android
-          GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
+          GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=1536m"
           SENTRY_DISABLE_AUTO_UPLOAD: "true"
         run: |
           yarn build:android:main:dev
